@@ -1,0 +1,1272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OpenReview</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    background: #181a20;
+    color: white;
+    font-family: Arial, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.container {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 35px;
+    padding: 25px;
+    width: 100%;
+}
+
+.game { width: min(70vh, 1080px); }
+
+.board {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    width: 100%;
+    aspect-ratio: 1;
+    border: 5px solid #292d35;
+    border-radius: 5px;
+    overflow: hidden;
+}
+
+.square {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 1;
+    font-size: clamp(25px, 6vw, 55px);
+    cursor: pointer;
+    position: relative;
+    user-select: none;
+}
+
+.light { background: #eeeed2; }
+.dark { background: #769656; }
+.square.selected { background: #baca44; }
+
+.square.possible::after {
+    content: "";
+    position: absolute;
+    width: 25%;
+    height: 25%;
+    background: #0004;
+    border-radius: 50%;
+}
+
+.square.capture::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    border: 5px solid #0004;
+    border-radius: 50%;
+}
+
+.move-icon {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 25px;
+    height: 25px;
+    object-fit: contain;
+    z-index: 10;
+    pointer-events: none;
+}
+
+.controls, .settings {
+    display: flex;
+    gap: 10px;
+    margin-top: 15px;
+    flex-wrap: wrap;
+}
+
+button {
+    background: #303640;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    padding: 11px 17px;
+    cursor: pointer;
+    font-size: 14px;
+}
+
+button:hover { background: #444d5b; }
+button.active { background: #769656; }
+button:disabled { opacity: .4; cursor: not-allowed; }
+
+.history {
+    width: 280px;
+    background: #22252d;
+    border-radius: 10px;
+    padding: 20px;
+    min-height: 450px;
+}
+
+.history h2 { margin-top: 0; }
+.settings button { flex: 1; }
+
+label {
+    display: block;
+    margin: 15px 0 7px;
+    color: #aaa;
+    font-size: 13px;
+}
+
+input, textarea {
+    width: 100%;
+    padding: 11px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: #181a20;
+    color: white;
+    font-size: 15px;
+}
+
+.moves {
+    margin-top: 15px;
+    max-height: 280px;
+    overflow-y: auto;
+}
+
+.move-row {
+    display: grid;
+    grid-template-columns: 35px 1fr 1fr;
+    padding: 10px;
+    border-bottom: 1px solid #353943;
+    font-size: 14px;
+}
+
+.move-row:nth-child(even) { background: #292d35; }
+
+.status {
+    color: #aaa;
+    font-size: 13px;
+    margin-top: 15px;
+}
+
+#pgnPanel {
+    display: none;
+    margin-top: 15px;
+    background: #22252d;
+    padding: 15px;
+    border-radius: 8px;
+}
+
+#pgnInput {
+    height: 150px;
+    resize: vertical;
+}
+
+@media(max-width: 850px) {
+    .container { flex-direction: column; }
+    .game { width: min(90vw, 600px); }
+    .history {
+        width: min(90vw, 600px);
+        min-height: 250px;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <div class="game">
+
+        <div class="board" id="board"></div>
+
+        <div class="controls">
+            <button onclick="undoMove()">↶ Undo</button>
+            <button onclick="redoMove()">↷ Redo</button>
+            <button onclick="restartGame()">⟳ Restart</button>
+            <button onclick="openPGN()">📂 Import PGN</button>
+        </div>
+
+        <div id="pgnPanel">
+            <h3>Import PGN</h3>
+            <textarea id="pgnInput" placeholder="Paste your PGN here..."></textarea>
+
+            <div class="controls">
+                <button onclick="importPGN()">Import Game</button>
+                <button onclick="closePGN()">Cancel</button>
+            </div>
+
+            <div id="pgnError" style="color:#ff7777;font-size:13px;margin-top:10px"></div>
+        </div>
+
+        <div class="status" id="status">White to move</div>
+
+        <div id="pgnAnalysis" style="
+            display:none;
+            margin-top:12px;
+            color:#aaa;
+            font-size:13px;
+        ">
+            <div id="analysisProgress">Preparing analysis...</div>
+            <div style="
+                height:7px;
+                background:#353943;
+                border-radius:5px;
+                margin-top:8px;
+                overflow:hidden;
+            ">
+                <div id="analysisBar" style="
+                    width:0%;
+                    height:100%;
+                    background:#769656;
+                    transition:width .2s;
+                "></div>
+            </div>
+        </div>
+
+    </div>
+
+    <div class="history">
+
+        <h2>Game Settings</h2>
+
+        <label>Choose your side</label>
+
+        <div class="settings">
+            <button id="whiteBtn" class="active" onclick="chooseSide('w')">White</button>
+            <button id="blackBtn" onclick="chooseSide('b')">Black</button>
+        </div>
+
+        <label>Opponent ELO</label>
+
+        <input type="number" id="elo" value="1200"
+            min="100" max="3000" step="100">
+
+        <button style="width:100%;margin-top:10px" onclick="startGame()">
+            Start Game
+        </button>
+
+        <h2 style="margin-top:30px">Move History</h2>
+
+        <div class="moves" id="moves">No moves yet.</div>
+
+    </div>
+
+</div>
+
+<script>
+
+const chess = new Chess();
+
+const $ = id => document.getElementById(id);
+let savedGameMoves = [];
+const board = $("board");
+
+const IMAGE = "https://www.chess.com/chess-themes/pieces/neo/300/";
+
+const pieces = Object.fromEntries(
+    ["wk","wq","wr","wb","wn","wp",
+     "bk","bq","br","bb","bn","bp"]
+    .map(p => [p, IMAGE + p + ".png"])
+);
+
+const icons = {
+    brilliant: "php4ena5mpf1bjlf8hccpv.png",
+    great: "phpobj5vs9pecrl4BZmIPd.png",
+    best: "phpvjtpi9m3qbbgfvXvhZR.png",
+    excellent: "phpobj5vs9pecrl4BZmIPd.png",
+    good: "phprpbn5fvlm4nv94nJhKZ.png",
+    book: "phpkr7oe5aum6gqbz2W8KY.png",
+    only: "php0b4b91lpguqu22XeNA3.png",
+    inaccuracy: "phpuaotu0b8ovcr9payx0o.png",
+    mistake: "phpi81juimlh0mtfh6D5vQ.png",
+    blunder: "phpj69kvm6s0nu2ftFs7LH.png",
+    miss: "phppbq8cu64p8r59HoroLw.png"
+};
+
+const iconBase =
+    "https://images.chesscomfiles.com/uploads/v1/images_users/tiny_mce/Wind/";
+
+const sounds = Object.fromEntries(
+    Object.entries({
+        move: "move-self",
+        capture: "capture",
+        check: "move-check",
+        checkmate: "game-end",
+        castle: "castle"
+    }).map(([key, file]) => [
+        key,
+        new Audio(
+            `https://images.chesscomfiles.com/chess-themes/sounds/_MP3_/default/${file}.mp3`
+        )
+    ])
+);
+let moveClassifications = [];
+let pgnAnalyzing = false;
+let selected = null;
+let playerSide = "w";
+let redoStack = [];
+let lastPlayerMoveSquare = null;
+let classification = null;
+
+let thinking = false;
+let analyzing = false;
+let soundEnabled = true;
+let revision = 0;
+
+// ======================================
+// SINGLE STOCKFISH ENGINE
+// ======================================
+
+const STOCKFISH =
+    "https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js";
+
+let worker = null;
+let workerReady = null;
+let activeSearch = null;
+const searchQueue = [];
+async function isBookMove(beforeFen, playedMove) {
+
+    try {
+        const url =
+            "https://explorer.lichess.org/masters?fen=" +
+            encodeURIComponent(beforeFen);
+
+        const response = await fetch(url);
+
+        if (!response.ok) return false;
+
+        const data = await response.json();
+
+        const playedUci =
+            playedMove.from +
+            playedMove.to +
+            (playedMove.promotion || "");
+
+        const bookMove = data.moves.find(
+            m => m.uci === playedUci
+        );
+
+        if (!bookMove) return false;
+
+        const games =
+            bookMove.white +
+            bookMove.draws +
+            bookMove.black;
+
+        return games >= 10;
+
+    } catch (error) {
+        console.error("Opening database error:", error);
+        return false;
+    }
+}
+function initializeEngine() {
+
+    if (workerReady) return workerReady;
+    workerReady = new Promise((resolve, reject) => {
+        try {
+            const source = `importScripts(${JSON.stringify(STOCKFISH)});`;
+            const url = URL.createObjectURL(
+                new Blob([source], {type: "application/javascript"})
+            );
+            worker = new Worker(url);
+            worker.onmessage = event => {
+                const msg = String(event.data);
+                if (msg === "uciok") {
+                    worker.postMessage("isready");
+                    return;
+                }
+                if (msg === "readyok") {
+                    resolve();
+                    return;
+                }
+                if (!activeSearch) return;
+                const cp = msg.match(/score cp (-?\d+)/);
+                const mate = msg.match(/score mate (-?\d+)/);
+                if (cp) activeSearch.score = Number(cp[1]) / 100;
+                if (mate) activeSearch.score = Number(mate[1]) > 0 ? 100 : -100;
+                if (msg.startsWith("bestmove")) {
+
+                    const job = activeSearch;
+                    activeSearch = null;
+
+                    clearTimeout(job.timer);
+
+                    if (job.timedOut) {
+                        job.reject(new Error("Stockfish timed out"));
+                    } else {
+                        job.resolve({
+                            move: msg.trim().split(/\s+/)[1],
+                            score: job.score
+                        });
+                    }
+
+                    processQueue();
+                }
+            };
+
+            worker.onerror = error => {
+                console.error("Stockfish error:", error);
+
+                if (activeSearch) {
+                    clearTimeout(activeSearch.timer);
+                    activeSearch.reject(error);
+                    activeSearch = null;
+                }
+
+                while (searchQueue.length) {
+                    searchQueue.shift().reject(error);
+                }
+
+                worker.terminate();
+                worker = null;
+                workerReady = null;
+
+                $("status").textContent = "Stockfish failed to load.";
+            };
+
+            worker.postMessage("uci");
+
+        } catch (error) {
+            workerReady = null;
+            reject(error);
+        }
+    });
+
+    return workerReady;
+}
+
+async function processQueue() {
+
+    if (activeSearch || !searchQueue.length) return;
+
+    try {
+        await initializeEngine();
+    } catch (error) {
+        return;
+    }
+
+    if (activeSearch || !searchQueue.length) return;
+
+    const job = activeSearch = searchQueue.shift();
+
+    worker.postMessage("position fen " + job.fen);
+
+    job.commands.forEach(command => worker.postMessage(command));
+
+    job.timer = setTimeout(() => {
+        job.timedOut = true;
+        worker.postMessage("stop");
+    }, 8000);
+}
+
+function search(fen, commands) {
+
+    return new Promise((resolve, reject) => {
+        searchQueue.push({
+            fen,
+            commands,
+            resolve,
+            reject,
+            score: 0,
+            timedOut: false,
+            timer: null
+        });
+
+        processQueue();
+    });
+}
+
+function searchDepth(fen) {
+    return search(fen, ["go depth 12"]);
+}
+
+function shutdownEngine() {
+
+    if (activeSearch) {
+        clearTimeout(activeSearch.timer);
+        activeSearch.reject(new Error("Engine stopped"));
+    }
+
+    if (worker) worker.terminate();
+
+    worker = null;
+    workerReady = null;
+    activeSearch = null;
+
+    while (searchQueue.length) {
+        searchQueue.shift().reject(new Error("Engine stopped"));
+    }
+}
+
+// ======================================
+// SOUND
+// ======================================
+
+function playSound(name) {
+
+    if (!soundEnabled) return;
+
+    const sound = sounds[name];
+
+    sound.currentTime = 0;
+    sound.play().catch(() => {});
+}
+
+function playMoveSound(move) {
+
+    if (move.san.includes("#")) {
+        playSound("checkmate");
+    } else if (move.san.includes("+")) {
+        playSound("check");
+    } else if (move.flags.includes("k") || move.flags.includes("q")) {
+        playSound("castle");
+    } else if (move.captured) {
+        playSound("capture");
+    } else {
+        playSound("move");
+    }
+}
+
+// ======================================
+// MOVE ANALYSIS
+// ======================================
+
+function normalizeEval(score, fen, color) {
+    return fen.split(" ")[1] === color ? score : -score;
+}
+
+function classifyMove(loss, brilliant = false) {
+
+    if (brilliant && loss <= 20) {
+        return "brilliant";
+    }
+
+    if (loss == 0) return "best";
+    if (loss <= 25) return "excellent";
+    if (loss <= 50) return "good";
+    if (loss <= 100) return "inaccuracy";
+    if (loss <= 200) return "mistake";
+
+    return "blunder";
+}
+
+async function analyzeMove(
+    beforeFen,
+    afterFen,
+    color,
+    currentRevision,
+    playedMove
+) {
+
+    try {
+
+        const beforeResult = await searchDepth(beforeFen);
+
+        if (currentRevision !== revision) return null;
+
+        const afterResult = await searchDepth(afterFen);
+
+        if (currentRevision !== revision) return null;
+
+        const before = normalizeEval(beforeResult.score, beforeFen, color);
+        const after = normalizeEval(afterResult.score, afterFen, color);
+
+        const loss = Math.max(0, Math.round((before - after) * 100));
+
+        const brilliant = isBrilliantMove(
+            afterFen,
+            chess.history({ verbose: true }).slice(-1)[0]
+        );
+
+        const result = classifyMove(loss, brilliant);
+
+        console.log({before, after, loss, classification: result});
+
+        return result;
+
+    } catch (error) {
+        console.error("Analysis failed:", error);
+        return null;
+    }
+}
+// ======================================
+// ANALYZE EVERY MOVE IN A PGN
+// ======================================
+
+async function analyzeImportedPGN(moves, currentRevision) {
+
+    moveClassifications = [];
+    $("pgnAnalysis").style.display = "none";
+    pgnAnalyzing = true;
+    const replay = new Chess();
+
+    const progressPanel = $("pgnAnalysis");
+    const progressText = $("analysisProgress");
+    const progressBar = $("analysisBar");
+
+    progressPanel.style.display = "block";
+
+    const total = moves.length - 1; //skip the last move
+
+    for (let i = 0; i < total; i++) {
+
+        if (currentRevision !== revision) return;
+
+        const originalMove = moves[i];
+
+        const beforeFen = replay.fen();
+
+        const move = replay.move({
+            from: originalMove.from,
+            to: originalMove.to,
+            promotion: originalMove.promotion || "q"
+        });
+
+        if (!move) continue;
+
+        const afterFen = replay.fen();
+
+        let result = "good";
+
+        try {
+
+            // Check opening database first
+            const book = await isBookMove(
+                beforeFen,
+                move
+            );
+
+            if (currentRevision !== revision) return;
+
+            if (book) {
+
+                result = "book";
+
+            } else {
+
+                // Evaluate position before the move
+                const beforeResult = await searchDepth(beforeFen);
+
+                if (currentRevision !== revision) return;
+
+                // Evaluate position after the move
+                const afterResult = await searchDepth(afterFen);
+
+                if (currentRevision !== revision) return;
+
+                const color = move.color;
+
+                const before = normalizeEval(
+                    beforeResult.score,
+                    beforeFen,
+                    color
+                );
+
+                const after = normalizeEval(
+                    afterResult.score,
+                    afterFen,
+                    color
+                );
+
+                const loss = Math.max(
+                    0,
+                    Math.round((before - after) * 100)
+                );
+
+                const brilliant = isBrilliantMove(
+                    afterFen,
+                    move
+                );
+
+                result = classifyMove(
+                    loss,
+                    brilliant
+                );
+            }
+
+        } catch (error) {
+
+            console.error(
+                "Move analysis failed:",
+                i + 1,
+                error
+            );
+
+            result = null;
+        }
+
+        if (currentRevision !== revision) return;
+
+        moveClassifications[i] = {
+            ply: i + 1,
+            san: originalMove.san,
+            color: originalMove.color,
+            from: originalMove.from,
+            to: originalMove.to,
+            classification: result
+        };
+
+        // Update progress
+        const percentage = Math.round(
+            ((i + 1) / total) * 100
+        );
+
+        progressText.textContent =
+            `Analyzing move ${i + 1} of ${total} (${percentage}%)`;
+
+        progressBar.style.width = percentage + "%";
+
+        updateHistory();
+    }
+
+    if (currentRevision !== revision) return;
+
+    pgnAnalyzing = false;
+    analyzing = false;
+    thinking = false;
+    progressText.textContent =
+        "Analysis complete! All moves have been classified.";
+
+    progressBar.style.width = "100%";
+
+    updateHistory();
+    updateStatus();
+}
+// ======================================
+// BOARD RENDERING
+// ======================================
+
+function render() {
+
+    board.innerHTML = "";
+
+    const squares = playerSide === "w"
+        ? [8,7,6,5,4,3,2,1].flatMap(rank =>
+            "abcdefgh".split("").map(file => file + rank)
+        )
+        : [1,2,3,4,5,6,7,8].flatMap(rank =>
+            "hgfedcba".split("").map(file => file + rank)
+        );
+
+    squares.forEach(square => {
+
+        const piece = chess.get(square);
+        const file = square.charCodeAt(0) - 97;
+        const rank = Number(square[1]);
+
+        const div = document.createElement("div");
+
+        div.className = "square " +
+            ((file + rank) % 2 === 0 ? "light" : "dark");
+
+        if (selected === square) div.classList.add("selected");
+
+        if (selected) {
+
+            const possible = chess.moves({
+                square: selected,
+                verbose: true
+            }).find(m => m.to === square);
+
+            if (possible) {
+                div.classList.add(possible.captured ? "capture" : "possible");
+            }
+        }
+
+        if (piece) {
+
+            const img = document.createElement("img");
+
+            img.src = pieces[piece.color + piece.type];
+            img.alt = piece.color + piece.type;
+            img.style.cssText =
+                "width:100%;height:100%;object-fit:contain;position:absolute;";
+
+            div.appendChild(img);
+        }
+
+        if (lastPlayerMoveSquare === square && classification) {
+
+            const icon = document.createElement("img");
+
+            icon.src = iconBase + icons[classification];
+            icon.className = "move-icon";
+            icon.alt = classification;
+
+            div.appendChild(icon);
+        }
+
+        div.onclick = () => handleSquare(square);
+
+        board.appendChild(div);
+    });
+
+    updateHistory();
+    updateStatus();
+}
+
+// ======================================
+// PLAYER MOVES
+// ======================================
+function isBrilliantMove(afterFen, move) {
+
+    const position = new Chess(afterFen);
+
+    // The opponent's legal moves
+    const opponentMoves = position.moves({
+        verbose: true
+    });
+
+    // Check whether the moved piece can be captured
+    const capturesMovedPiece = opponentMoves.filter(
+        m => m.to === move.to && m.captured
+    );
+
+    if (!capturesMovedPiece.length) return false;
+
+    const values = {
+        p: 1,
+        n: 3,
+        b: 3,
+        r: 5,
+        q: 9,
+        k: 100
+    };
+
+    const sacrificedValue = values[move.piece];
+
+    // Only consider meaningful sacrifices
+    return capturesMovedPiece.some(m =>
+        sacrificedValue - values[m.captured] >= 2
+    );
+}
+async function handleSquare(square) {
+
+    if (thinking || analyzing || chess.game_over()) return;
+    if (chess.turn() !== playerSide) return;
+
+    const piece = chess.get(square);
+
+    if (!selected) {
+
+        if (piece?.color === playerSide) selected = square;
+
+        render();
+        return;
+    }
+
+    if (piece?.color === playerSide) {
+        selected = square;
+        render();
+        return;
+    }
+
+    const beforeFen = chess.fen();
+
+    const move = chess.move({
+        from: selected,
+        to: square,
+        promotion: "q"
+    });
+
+    selected = null;
+
+    if (!move) {
+        render();
+        return;
+    }
+
+    const afterFen = chess.fen();
+    const currentRevision = revision;
+
+    redoStack = [];
+    lastPlayerMoveSquare = move.to;
+    classification = null;
+    analyzing = true;
+
+    render();
+
+    if (await isBookMove(beforeFen, move)) {
+
+        classification = "book";
+
+    } else {
+
+        classification = await analyzeMove(
+            beforeFen,
+            afterFen,
+            playerSide,
+            currentRevision,
+            move
+        );
+
+    }
+
+    if (currentRevision !== revision) return;
+
+    analyzing = false;
+
+    render();
+    playMoveSound(move);
+
+    if (!chess.game_over()) {
+        setTimeout(() => engineMove(currentRevision), 200);
+    }
+}
+
+async function engineMove(currentRevision = revision) {
+
+    if (
+        currentRevision !== revision ||
+        chess.game_over() ||
+        thinking ||
+        analyzing
+    ) return;
+
+    thinking = true;
+    updateStatus();
+
+    try {
+
+        const elo = Math.max(
+            100,
+            Math.min(3000, Number($("elo").value) || 1200)
+        );
+
+        const result = await search(chess.fen(), [
+            "setoption name UCI_LimitStrength value true",
+            "setoption name UCI_Elo value " + elo,
+            "go movetime 3000"
+        ]);
+
+        if (currentRevision !== revision) return;
+
+        const move = result.move;
+
+        if (move && move !== "(none)") {
+
+            const played = chess.move({
+                from: move.substring(0, 2),
+                to: move.substring(2, 4),
+                promotion: move.length > 4 ? move[4] : "q"
+            });
+
+            if (played) playMoveSound(played);
+        }
+
+    } catch (error) {
+
+        if (currentRevision === revision) {
+            console.error(error);
+            $("status").textContent = "Stockfish failed. Please try again.";
+        }
+
+    } finally {
+
+        if (currentRevision === revision) {
+            thinking = false;
+            render();
+        }
+    }
+}
+function chooseSide(side) {
+
+    if (analyzing || thinking) return;
+
+    playerSide = side;
+
+    $("whiteBtn").classList.toggle("active", side === "w");
+    $("blackBtn").classList.toggle("active", side === "b");
+
+    render();
+}
+function startGame() {
+    restartGame();
+}
+function restartGame() {
+    revision++;
+    chess.reset();
+    selected = null;
+    redoStack = [];
+    thinking = false;
+    analyzing = false;
+    lastPlayerMoveSquare = null;
+    classification = null;
+
+    render();
+
+    if (playerSide === "b") {
+        setTimeout(() => engineMove(), 300);
+    }
+}
+
+// ======================================
+// UNDO / REDO
+// ======================================
+
+function undoMove() {
+
+    if (!chess.history().length) return;
+
+    revision++;
+
+    thinking = false;
+    analyzing = false;
+
+    redoStack.push(chess.undo());
+
+    if (
+        chess.history().length &&
+        chess.turn() !== playerSide
+    ) {
+        redoStack.push(chess.undo());
+    }
+
+    selected = null;
+    lastPlayerMoveSquare = null;
+    classification = null;
+
+    render();
+}
+
+function redoMove() {
+
+    if (thinking || analyzing || !redoStack.length) return;
+
+    revision++;
+
+    chess.move(redoStack.pop());
+
+    if (redoStack.length && chess.turn() !== playerSide) {
+        chess.move(redoStack.pop());
+    }
+
+    selected = null;
+    lastPlayerMoveSquare = null;
+    classification = null;
+
+    render();
+}
+// ======================================
+// NAVIGATE TO MOVE
+// ======================================
+
+
+function goToMove(ply) {
+
+    const replay = new Chess();
+
+    for (let i = 0; i < ply; i++) {
+        replay.move(savedGameMoves[i]);
+    }
+
+    // Preserve the move history
+    chess.load_pgn(replay.pgn());
+
+    currentPly = ply;
+
+    selected = null;
+    lastPlayerMoveSquare = null;
+    classification = null;
+    redoStack = [];
+
+    render();
+}
+
+// ======================================
+// PGN IMPORT
+// ======================================
+
+function openPGN() {
+    $("pgnPanel").style.display = "block";
+    $("pgnError").textContent = "";
+}
+
+function closePGN() {
+    $("pgnPanel").style.display = "none";
+}
+
+async function importPGN() {
+
+    const pgn = $("pgnInput").value.trim();
+
+    if (!pgn) {
+        $("pgnError").textContent =
+            "Please paste a PGN game first.";
+        return;
+    }
+
+    revision++;
+
+    const currentRevision = revision;
+
+    chess.reset();
+
+    if (!chess.load_pgn(pgn)) {
+
+        chess.reset();
+
+        redoStack = [];
+        selected = null;
+        moveClassifications = [];
+
+        $("pgnAnalysis").style.display = "none";
+
+        render();
+
+        $("pgnError").textContent =
+            "Invalid PGN. Please check your PGN format.";
+
+        return;
+    }
+
+    // Save every move before starting analysis
+    const importedMoves = chess.history({
+        verbose: true
+    });
+    savedGameMoves = importedMoves;
+    currentPly = importedMoves.length;
+    selected = null;
+    redoStack = [];
+
+    thinking = false;
+    analyzing = true;
+    pgnAnalyzing = true;
+
+    lastPlayerMoveSquare = null;
+    classification = null;
+
+    moveClassifications = [];
+
+    render();
+
+    closePGN();
+
+    $("pgnInput").value = "";
+
+    $("pgnError").textContent = "";
+
+    $("analysisProgress").textContent =
+        "Preparing to analyze " +
+        importedMoves.length + " moves...";
+
+    $("analysisBar").style.width = "0%";
+
+    // Analyze every move
+    await analyzeImportedPGN(
+        importedMoves,
+        currentRevision
+    );
+}
+
+
+function updateHistory() {
+
+    const history = savedGameMoves.length
+        ? savedGameMoves.map(move => move.san)
+        : chess.history();
+
+    if (!history.length) {
+        $("moves").textContent = "No moves yet.";
+        return;
+    }
+
+    $("moves").innerHTML = Array.from(
+        {length: Math.ceil(history.length / 2)},
+        (_, i) => {
+
+            const whiteIndex = i * 2;
+            const blackIndex = i * 2 + 1;
+
+            const whiteMove = moveClassifications[whiteIndex];
+            const blackMove = moveClassifications[blackIndex];
+
+            function moveHTML(san, data, ply) {
+
+                if (!san) return "";
+
+                const type = data?.classification;
+
+                const icon = type && icons[type]
+                    ? `<img src="${iconBase + icons[type]}"
+                        title="${type}"
+                        alt="${type}"
+                        style="width:20px;height:20px;object-fit:contain;">`
+                    : "";
+
+                return `
+                    <span
+                        onclick="goToMove(${ply})"
+                        style="
+                            display:flex;
+                            align-items:center;
+                            gap:5px;
+                            cursor:pointer;
+                            padding:4px;
+                            border-radius:4px;
+                        "
+                        onmouseover="this.style.background='#444d5b'"
+                        onmouseout="this.style.background='transparent'"
+                        title="Go to move ${ply}"
+                    >
+                        ${san}
+                        ${icon}
+                    </span>
+                `;
+            }
+
+            return `
+                <div class="move-row">
+                    <span>${i + 1}.</span>
+                    ${moveHTML(
+                        history[whiteIndex],
+                        whiteMove,
+                        whiteIndex + 1
+                    )}
+                    ${moveHTML(
+                        history[blackIndex] || "",
+                        blackMove,
+                        blackIndex + 1
+                    )}
+                </div>
+            `;
+        }
+    ).join("");
+}
+
+function updateStatus() {
+
+    const status = $("status");
+
+    if (pgnAnalyzing) {
+        status.textContent = "Analyzing entire PGN...";
+    } else if (chess.in_checkmate()) {
+    } else if (chess.in_draw()) {
+        status.textContent = "Draw!";
+    } else if (analyzing) {
+        status.textContent = "Analyzing your move...";
+    } else if (thinking) {
+        status.textContent = "Stockfish is thinking...";
+    } else if (chess.in_check()) {
+        status.textContent = "Check!";
+    } else {
+        status.textContent =
+            chess.turn() === "w" ? "White to move" : "Black to move";
+    }
+}
+window.addEventListener("beforeunload", shutdownEngine);
+render();
+
+</script>
+</body>
+</html>
